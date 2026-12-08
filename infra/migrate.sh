@@ -24,13 +24,16 @@ until pg_isready --host "$DB_HOST" --port "$DB_PORT" --username "$DB_USERNAME" -
   sleep 2
 done
 
-exec psql \
-  --host "$DB_HOST" \
-  --port "$DB_PORT" \
-  --username "$DB_USERNAME" \
-  --dbname "$DB_NAME" \
-  --no-password \
-  --set ON_ERROR_STOP=1 \
-  --set "app_db_password=$APP_DB_PASSWORD" \
-  --set "worker_db_password=$WORKER_DB_PASSWORD" \
-  --file /migrations/001_initial_schema.sql
+for migration in /migrations/*.sql; do
+  echo "Applying $migration" >&2
+  psql \
+    --host "$DB_HOST" \
+    --port "$DB_PORT" \
+    --username "$DB_USERNAME" \
+    --dbname "$DB_NAME" \
+    --no-password \
+    --set ON_ERROR_STOP=1 \
+    --set "app_db_password=$APP_DB_PASSWORD" \
+    --set "worker_db_password=$WORKER_DB_PASSWORD" \
+    --file "$migration"
+done

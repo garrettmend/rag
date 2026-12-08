@@ -111,6 +111,28 @@ The service also serves a single-page UI at `/`. In it you can pick or
 generate a tenant ID, upload files, watch their ingestion status, and ask
 questions with streamed answers.
 
+### Tool-calling agent
+
+`POST /agent` is a small tool-calling demo. The model gets two tools and
+decides which to call, if any:
+
+- `search_documents` runs the same hybrid search as `/query`.
+- `create_note` saves a note for the tenant.
+
+`AgentService` sends the tools through the Bedrock Converse API's
+`toolConfig` and runs each tool the model asks for. It sends the results
+back and repeats until the model answers, for at most five rounds. The
+response includes every tool call, so you can see what the model chose.
+`GET /agent/notes` lists the saved notes.
+
+```bash
+curl -H "X-Tenant-Id: $TENANT" -H "Content-Type: application/json" \
+  -d '{"message": "Find the refund policy and save a note summarizing it"}' \
+  http://localhost:8080/agent
+```
+
+In the UI, tick **Agent** next to the question box to use it.
+
 ## Running locally
 
 You need Java 21, Docker, and AWS credentials that the default credential
@@ -124,15 +146,18 @@ V2 and Claude Haiku 4.5 in `us-east-1`, plus an SQS queue.
    docker compose up -d
    ```
 
-2. **Apply the schema.** This creates the extension, both roles, the tables,
-   the indexes, and the row-level security policies. The passwords below match
-   the defaults in `application.yml`. The script is idempotent, so you can run
-   it again safely.
+2. **Apply the schema.** This runs each file in `infra/sql` in order, creating
+   the extension, both roles, the tables, the indexes, and the row-level
+   security policies. The passwords below match
+   the defaults in `application.yml`. The scripts are idempotent, so you can run
+   them again safely.
 
    ```bash
-   docker compose cp infra/sql/001_initial_schema.sql postgres:/tmp/schema.sql
-   docker compose exec postgres psql -U rag -d ragdb \
-     -v app_db_password=app_pw -v worker_db_password=worker_pw -f /tmp/schema.sql
+   for f in infra/sql/*.sql; do
+     docker compose cp "$f" postgres:/tmp/migration.sql
+     docker compose exec postgres psql -U rag -d ragdb \
+       -v app_db_password=app_pw -v worker_db_password=worker_pw -f /tmp/migration.sql
+   done
    ```
 
 3. **Point the app at your queue.** `application.yml` contains the author's
@@ -253,6 +278,7 @@ Results from the current baseline,
 
 ```text
 src/main/java/com/example/rag/
+  agent/       Tool-calling agent (search + notes), its API, and note storage
   chat/        Bedrock Converse calls for blocking and streaming answers
   config/      The two data sources (rag_app and rag_worker)
   embedding/   Titan embeddings

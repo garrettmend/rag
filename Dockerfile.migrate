@@ -6,7 +6,7 @@ RUN apk add --no-cache curl
 WORKDIR /migrations
 
 COPY infra/migrate.sh /usr/local/bin/rag-migrate
-COPY infra/sql/001_initial_schema.sql ./001_initial_schema.sql
+COPY infra/sql/*.sql ./
 
 RUN chmod +x /usr/local/bin/rag-migrate
 

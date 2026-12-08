@@ -12,7 +12,7 @@ import java.util.UUID;
 
 /**
  * Servlet filter that requires and binds a tenant ID on every tenant-scoped API request.
- * Requests to /documents or /query without an X-Tenant-Id header are rejected with 400 before reaching any controller.
+ * Requests to /documents, /query or /agent without an X-Tenant-Id header are rejected with 400 before reaching any controller.
  * The parsed tenant is stored in {@link TenantContext} for the request and always cleared afterward, since Tomcat reuses threads.
  */
 @Component
@@ -22,12 +22,12 @@ public class TenantFilter extends OncePerRequestFilter {
      * Skips the filter for everything except the tenant-scoped APIs, since the static frontend has no tenant to isolate.
      *
      * @param request the incoming request
-     * @return true if the path is outside /documents and /query
+     * @return true if the path is outside /documents, /query and /agent
      */
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         String path = request.getRequestURI();
-        return !(path.startsWith("/documents") || path.startsWith("/query"));
+        return !(path.startsWith("/documents") || path.startsWith("/query") || path.startsWith("/agent"));
     }
 
     /**

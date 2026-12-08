@@ -299,6 +299,53 @@
     color: var(--ink-soft);
   }
 
+  .tool-trace {
+    list-style: none;
+    margin: 0 0 16px;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .tool-trace li {
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 6px 10px;
+    font-size: 0.8rem;
+  }
+
+  .tool-trace summary { cursor: pointer; display: flex; gap: 8px; align-items: baseline; }
+  .tool-trace summary::-webkit-details-marker { display: none; }
+
+  .tool-name {
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--ink);
+    flex-shrink: 0;
+  }
+
+  .tool-name.error { background: color-mix(in srgb, var(--failed) 18%, transparent); color: var(--failed); }
+
+  .tool-args { color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .tool-result {
+    margin: 8px 0 2px;
+    white-space: pre-wrap;
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    color: var(--ink-soft);
+    max-height: 240px;
+    overflow: auto;
+  }
+
+  .note-title { font-size: 0.85rem; font-weight: 500; margin: 0 0 2px; }
+  .note-body { font-size: 0.8rem; color: var(--ink-soft); margin: 0; white-space: pre-wrap; }
+  .notes-list li { display: block; }
+
   @media (max-width: 760px) {
     .layout { flex-direction: column; }
     .sources-panel { flex-basis: auto; width: 100%; }
@@ -332,6 +379,11 @@
         <ul id="documentsList" class="documents-list">
           <li class="empty-state" style="border: none; padding: 0;">No documents yet — upload one to get started.</li>
         </ul>
+
+        <h2>Notes</h2>
+        <ul id="notesList" class="documents-list notes-list">
+          <li class="empty-state" style="border: none; padding: 0;">No notes yet — turn on Agent and ask it to save one.</li>
+        </ul>
       </aside>
 
       <main class="panel ask-panel">
@@ -341,8 +393,14 @@
             <input id="streamToggle" type="checkbox" checked>
             Stream
           </label>
+          <label class="stream-toggle" title="Let the model choose between searching your documents and saving a note">
+            <input id="agentToggle" type="checkbox">
+            Agent
+          </label>
           <button type="submit" id="askBtn">Ask</button>
         </form>
+
+        <ol id="toolTrace" class="tool-trace" hidden></ol>
 
         <div id="answerArea" class="answer-area">
           <p class="empty-state">Ask a question once you've ingested a document.</p>
@@ -367,6 +425,9 @@
     const answerArea = document.getElementById('answerArea');
     const citationsList = document.getElementById('citationsList');
     const errorBanner = document.getElementById('errorBanner');
+    const agentToggle = document.getElementById('agentToggle');
+    const toolTrace = document.getElementById('toolTrace');
+    const notesList = document.getElementById('notesList');
 
     // crypto.randomUUID only exists in secure contexts (HTTPS/localhost); the
     // demo is served over plain HTTP, so fall back to getRandomValues.
@@ -451,6 +512,22 @@
       return res.json();
     }
 
+    async function runAgent(message) {
+      const res = await fetch('/agent', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Tenant-Id': tenantId },
+        body: JSON.stringify({ message })
+      });
+      if (!res.ok) throw new Error(`Agent request failed (${res.status})`);
+      return res.json();
+    }
+
+    async function fetchNotes() {
+      const res = await fetch('/agent/notes', { headers: { 'X-Tenant-Id': tenantId } });
+      if (!res.ok) throw new Error(`Loading notes failed (${res.status})`);
+      return res.json();
+    }
+
     function parseSseEvent(raw) {
       let event = 'message';
       const dataLines = [];
@@ -529,6 +606,46 @@
       });
     }
 
+    function renderToolTrace(toolCalls) {
+      toolTrace.innerHTML = '';
+      toolTrace.hidden = false;
+      if (toolCalls.length === 0) {
+        toolTrace.innerHTML = '<li><span class="tool-name">no tool</span> <span class="tool-args">The model answered directly.</span></li>';
+        return;
+      }
+      for (const call of toolCalls) {
+        const args = Object.entries(call.input || {}).map(([k, v]) => `${k}: "${v}"`).join(', ');
+        const li = document.createElement('li');
+        li.innerHTML = `
+          <details>
+            <summary>
+              <span class="tool-name ${call.error ? 'error' : ''}">${escapeHtml(call.tool)}</span>
+              <span class="tool-args" title="${escapeHtml(args)}">${escapeHtml(args)}</span>
+            </summary>
+            <div class="tool-result">${escapeHtml(call.result || '')}</div>
+          </details>`;
+        toolTrace.appendChild(li);
+      }
+    }
+
+    async function renderNotes() {
+      const forTenant = tenantId;
+      let notes;
+      try { notes = await fetchNotes(); }
+      catch { return; }  // Older servers without /agent: leave the list as is.
+      if (forTenant !== tenantId) return;
+      notesList.innerHTML = '';
+      if (notes.length === 0) {
+        notesList.innerHTML = '<li class="empty-state" style="border:none;padding:0;">No notes yet — turn on Agent and ask it to save one.</li>';
+        return;
+      }
+      for (const note of notes) {
+        const li = document.createElement('li');
+        li.innerHTML = `<p class="note-title">${escapeHtml(note.title)}</p><p class="note-body">${escapeHtml(note.body)}</p>`;
+        notesList.appendChild(li);
+      }
+    }
+
     answerArea.addEventListener('click', (e) => {
       const btn = e.target.closest('.cite-mark');
       if (!btn) return;
@@ -577,6 +694,7 @@
       Object.values(pollHandles).forEach(clearInterval);
       for (const key in pollHandles) delete pollHandles[key];
       renderDocuments();
+      renderNotes();
       for (const doc of loadDocuments(tenantId)) {
         if (doc.status === 'PENDING' || doc.status === 'PROCESSING') pollDocumentStatus(doc.documentId);
       }
@@ -654,8 +772,22 @@
       hideError();
       askBtn.disabled = true;
       citationsList.innerHTML = '';
+      toolTrace.hidden = true;
 
-      if (streamToggle.checked) {
+      if (agentToggle.checked) {
+        answerArea.innerHTML = '<p class="empty-state">Thinking…</p>';
+        try {
+          const { answer, toolCalls } = await runAgent(question);
+          renderToolTrace(toolCalls);
+          answerArea.textContent = answer;
+          if (toolCalls.some(c => c.tool === 'create_note' && !c.error)) renderNotes();
+        } catch (err) {
+          showError(`Couldn't reach the API — check that the server is running. (${err.message})`);
+          answerArea.innerHTML = '<p class="empty-state">Ask a question once you\'ve ingested a document.</p>';
+        } finally {
+          askBtn.disabled = false;
+        }
+      } else if (streamToggle.checked) {
         answerArea.textContent = '';
         let accumulated = '';
         await streamQuery(question, {
@@ -685,9 +817,18 @@
       }
     });
 
+    // Agent replies aren't streamed, so the Stream option doesn't apply in Agent mode.
+    agentToggle.addEventListener('change', () => {
+      streamToggle.disabled = agentToggle.checked;
+      questionInput.placeholder = agentToggle.checked
+        ? 'Ask about your documents, or ask me to save a note'
+        : 'Ask a question about your documents';
+    });
+
     // ---------- init ----------
 
     renderDocuments();
+    renderNotes();
     for (const doc of loadDocuments(tenantId)) {
       if (doc.status === 'PENDING' || doc.status === 'PROCESSING') pollDocumentStatus(doc.documentId);
     }
